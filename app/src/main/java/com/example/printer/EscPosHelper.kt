@@ -11,7 +11,6 @@ import com.example.model.InvoiceData
 import com.example.model.InvoiceLanguage
 import com.example.model.PrinterWidth
 import java.io.ByteArrayOutputStream
-import java.nio.charset.StandardCharsets
 import java.util.Locale
 
 object EscPosHelper {
@@ -154,6 +153,10 @@ object EscPosHelper {
         // 1. ESC @ (Initialize printer)
         stream.write(byteArrayOf(0x1B, 0x40))
 
+        // Select code page 437 (US/ASCII) — Woosim WSP-i350 does NOT support UTF-8 text.
+        // ESC t 0 = Code page 437
+        stream.write(byteArrayOf(0x1B, 0x74, 0x00))
+
         // 2. Print Logo if attached
         invoice.logoBitmap?.let { logo ->
             val logoBytes = convertBitmapToRaster(logo, width.mm)
@@ -168,7 +171,7 @@ object EscPosHelper {
         stream.write(byteArrayOf(0x1B, 0x45, 0x01))
         // GS ! 0x11 (Double height & width)
         stream.write(byteArrayOf(0x1D, 0x21, 0x11))
-        stream.write("${invoice.storeName}\n".toByteArray(StandardCharsets.UTF_8))
+        stream.write("${invoice.storeName}\n".toByteArray(Charsets.ISO_8859_1))
 
         // Reset text size to normal: GS ! 0x00
         stream.write(byteArrayOf(0x1D, 0x21, 0x00))
@@ -177,20 +180,20 @@ object EscPosHelper {
 
         // Store tagline & phone
         if (invoice.showStoreTagline && invoice.storeTagline.isNotBlank()) {
-            stream.write("${invoice.storeTagline}\n".toByteArray(StandardCharsets.UTF_8))
+            stream.write("${invoice.storeTagline}\n".toByteArray(Charsets.ISO_8859_1))
         }
         if (invoice.showStorePhone && invoice.storePhone.isNotBlank()) {
-            stream.write("${invoice.storePhone}\n".toByteArray(StandardCharsets.UTF_8))
+            stream.write("${invoice.storePhone}\n".toByteArray(Charsets.ISO_8859_1))
         }
 
         // Reset alignment to Left: ESC a 0
         stream.write(byteArrayOf(0x1B, 0x61, 0x00))
 
-        // 4. Receipt Body text generated via buildReceiptText (incorporates language & design options)
+        // 4. Receipt Body text generated via buildReceiptText
+        // Encode in ISO-8859-1 (single-byte, compatible with ESC/POS code page 437/850 for basic Latin).
+        // Arabic text is NOT printed via this path — it uses the bitmap path in InvoicePrinterScreen.
         val fullText = buildReceiptText(invoice, width)
-        // Use UTF_8 so Arabic characters are preserved. Printers that support UTF-8 will print correctly;
-        // printers that don't should use the bitmap path (selected in InvoicePrinterScreen when Arabic is detected).
-        val textBytes = fullText.toByteArray(StandardCharsets.UTF_8)
+        val textBytes = fullText.toByteArray(Charsets.ISO_8859_1)
         stream.write(textBytes)
 
         // 5. Feed 4 lines to clear physical cutter position

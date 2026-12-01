@@ -358,8 +358,13 @@ fun InvoicePrinterScreen(
                                     val hasArabic = fullText.any { it.code in 0x0600..0x06FF }
 
                                     val bytes = if (hasArabic) {
+                                        // ESC @ Initialize printer before bitmap (WSP-i350 needs clean state)
+                                        val initBytes = byteArrayOf(0x1B, 0x40)
                                         val bmp = EscPosHelper.renderReceiptBitmap(currentInvoice, selectedWidth)
-                                        EscPosHelper.convertBitmapToRaster(bmp, selectedWidth.mm)
+                                        val rasterBytes = EscPosHelper.convertBitmapToRaster(bmp, selectedWidth.mm)
+                                        // Extra line feeds after bitmap to ensure paper advances cleanly
+                                        val feedBytes = byteArrayOf(0x0A, 0x0A, 0x0A, 0x0A, 0x0A)
+                                        initBytes + rasterBytes + feedBytes
                                     } else {
                                         EscPosHelper.buildEscPosBytes(currentInvoice, selectedWidth)
                                     }

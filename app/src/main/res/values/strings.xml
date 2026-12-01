@@ -1,0 +1,19 @@
+<resources>
+    <string name="app_name">Invoice Printer</string>
+    <string name="title_logo">Shop Logo</string>
+    <string name="btn_upload_logo">Upload Logo</string>
+    <string name="title_printer">Bluetooth Printer</string>
+    <string name="btn_select_printer">Select Printer</string>
+    <string name="status_not_connected">Status: Not connected</string>
+    <string name="title_paper_width">Paper Width</string>
+    <string name="title_invoice">Invoice Details</string>
+    <string name="hint_invoice_no">Invoice # (e.g. INV-1001)</string>
+    <string name="hint_date">Date (YYYY-MM-DD)</string>
+    <string name="hint_customer">Customer Name</string>
+    <string name="hint_amount">Total Amount ($)</string>
+    <string name="hint_items">Line items (e.g. Coffee x 2 @ 3.50)</string>
+    <string name="btn_print">Print Invoice</string>
+    <string name="dialog_select_printer_title">Select Bluetooth Printer</string>
+    <string name="dialog_select_printer_subtitle">Choose from paired Bluetooth devices:</string>
+    <string name="btn_refresh_printers">Refresh Devices</string>
+</resources>

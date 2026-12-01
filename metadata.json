@@ -1,0 +1,7 @@
+{
+  "name": "Invoice Printer",
+  "description": "Bluetooth thermal receipt invoice printer with paper width selection, customizable shop logo, and ESC/POS commands.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
+

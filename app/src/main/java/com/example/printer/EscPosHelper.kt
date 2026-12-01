@@ -10,7 +10,10 @@ import android.text.StaticLayout
 import com.example.model.InvoiceData
 import com.example.model.InvoiceLanguage
 import com.example.model.PrinterWidth
+import com.woosim.printer.WoosimCmd
+import com.woosim.printer.WoosimImage
 import java.io.ByteArrayOutputStream
+import java.nio.charset.Charset
 import java.util.Locale
 
 object EscPosHelper {
@@ -145,62 +148,142 @@ object EscPosHelper {
     }
 
     /**
-     * Builds raw ESC/POS command byte stream for Bluetooth transmission
+     * Builds body text only (without store header) for ESC/POS transmission.
+     * The header (store name, tagline, phone) is printed separately with formatting.
+     */
+    fun buildReceiptBodyText(invoice: InvoiceData, width: PrinterWidth): String {
+        val totalChars = width.chars
+        val sb = StringBuilder()
+        val divChar = invoice.dividerChar
+        val isArabic = invoice.invoiceLanguage == InvoiceLanguage.ARABIC
+
+        val alignText: (String, Int) -> String = if (isArabic) { text, width -> right(text, width) } else { text, width -> left(text, width) }
+
+        val invLabel = if (isArabic) "فاتورة: " else "Invoice: "
+        val dateLabel = if (isArabic) "التاريخ : " else "Date   : "
+        val clientLabel = if (isArabic) "العميل : " else "Client : "
+        val itemHeader = if (isArabic) "الصنف" else "ITEM"
+        val qtyHeader = if (isArabic) "الكمية" else "QTY"
+        val priceHeader = if (isArabic) "السعر" else "PRICE"
+        val subtotalLabel = if (isArabic) "المجموع الفرعي:" else "Subtotal:"
+        val totalLabel = if (isArabic) "الإجمالي المستحق:" else "TOTAL DUE:"
+        val noItemsText = if (isArabic) "(لا توجد أصناف)" else "(No items added)"
+
+        sb.append(alignText("$invLabel${invoice.invoiceNo}", totalChars)).append("\n")
+        sb.append(alignText("$dateLabel${invoice.date}", totalChars)).append("\n")
+        if (invoice.showCustomerName && invoice.customerName.isNotBlank()) {
+            sb.append(alignText("$clientLabel${invoice.customerName}", totalChars)).append("\n")
+        }
+        sb.append(divider(totalChars, divChar)).append("\n")
+
+        val priceWidth = 9
+        val qtyWidth = 5
+        val itemWidth = (totalChars - priceWidth - qtyWidth).coerceAtLeast(8)
+
+        sb.append(alignText(itemHeader, itemWidth))
+            .append(center(qtyHeader, qtyWidth))
+            .append(right(priceHeader, priceWidth))
+            .append("\n")
+        sb.append(divider(totalChars, divChar)).append("\n")
+
+        if (invoice.items.isEmpty()) {
+            sb.append(center(noItemsText, totalChars)).append("\n")
+        } else {
+            for (item in invoice.items) {
+                val itemName = if (item.name.length > itemWidth) {
+                    item.name.take(itemWidth - 1) + "…"
+                } else {
+                    item.name
+                }
+                sb.append(alignText(itemName, itemWidth))
+                    .append(center(item.quantity.toString(), qtyWidth))
+                    .append(right(formatCurrency(item.total), priceWidth))
+                    .append("\n")
+            }
+        }
+
+        sb.append(divider(totalChars, divChar)).append("\n")
+
+        val labelWidth = totalChars - 10
+        sb.append(alignText(subtotalLabel, labelWidth))
+            .append(right(formatCurrency(invoice.subtotal), 10))
+            .append("\n")
+
+        if (invoice.showTax && invoice.taxRatePercent > 0) {
+            val taxLabel = if (isArabic) {
+                String.format(Locale.US, "الضريبة (%.1f%%):", invoice.taxRatePercent)
+            } else {
+                String.format(Locale.US, "Tax (%.1f%%):", invoice.taxRatePercent)
+            }
+            sb.append(alignText(taxLabel, labelWidth))
+                .append(right(formatCurrency(invoice.taxAmount), 10))
+                .append("\n")
+        }
+
+        sb.append(divider(totalChars, '=')).append("\n")
+
+        sb.append(alignText(totalLabel, labelWidth))
+            .append(right(formatCurrency(invoice.grandTotal), 10))
+            .append("\n")
+        sb.append(divider(totalChars, '=')).append("\n")
+
+        if (invoice.showFooter && invoice.footerMessage.isNotBlank()) {
+            sb.append("\n").append(center(invoice.footerMessage, totalChars)).append("\n")
+        }
+
+        return sb.toString()
+    }
+
+    /**
+     * Builds raw ESC/POS command byte stream for Bluetooth transmission using Woosim SDK.
+     * Uses WoosimCmd for proper ESC/POS command generation and code page switching.
      */
     fun buildEscPosBytes(invoice: InvoiceData, width: PrinterWidth): ByteArray {
         val stream = ByteArrayOutputStream()
+        val targetWidth = if (width.mm == 80) 512 else 384
+        val totalChars = width.chars
 
-        // 1. ESC @ (Initialize printer)
-        stream.write(byteArrayOf(0x1B, 0x40))
+        val isArabic = invoice.invoiceLanguage == InvoiceLanguage.ARABIC ||
+                containsArabic(invoice.storeName) ||
+                containsArabic(invoice.storeTagline) ||
+                containsArabic(invoice.storePhone) ||
+                containsArabic(invoice.customerName) ||
+                containsArabic(invoice.footerMessage) ||
+                invoice.items.any { containsArabic(it.name) }
 
-        // Select code page 437 (US/ASCII) — Woosim WSP-i350 does NOT support UTF-8 text.
-        // ESC t 0 = Code page 437
-        stream.write(byteArrayOf(0x1B, 0x74, 0x00))
+        val codePage = if (isArabic) WoosimCmd.CT_WIN1256 else WoosimCmd.CT_CP437
+        val charsetName = if (isArabic) "windows-1256" else "ISO-8859-1"
+        val charset = Charset.forName(charsetName)
 
-        // 2. Print Logo if attached
+        stream.write(WoosimCmd.initPrinter())
+        stream.write(WoosimCmd.setCodeTable(WoosimCmd.MCU_RX, codePage, WoosimCmd.FONT_LARGE))
+
         invoice.logoBitmap?.let { logo ->
-            val logoBytes = convertBitmapToRaster(logo, width.mm)
-            stream.write(logoBytes)
-            stream.write(byteArrayOf(0x0A)) // Line feed
+            stream.write(WoosimImage.printBitmap(0, 0, targetWidth, 0, logo))
+            stream.write(WoosimCmd.printLineFeed(1))
         }
 
-        // 3. Store Name (Centered, Double Height/Width if supported, Bold)
-        // ESC a 1 (Center alignment)
-        stream.write(byteArrayOf(0x1B, 0x61, 0x01))
-        // ESC E 1 (Bold ON)
-        stream.write(byteArrayOf(0x1B, 0x45, 0x01))
-        // GS ! 0x11 (Double height & width)
-        stream.write(byteArrayOf(0x1D, 0x21, 0x11))
-        stream.write("${invoice.storeName}\n".toByteArray(Charsets.ISO_8859_1))
+        stream.write(WoosimCmd.setTextAlign(WoosimCmd.ALIGN_CENTER))
+        stream.write(WoosimCmd.setTextStyle(true, false, false, 2, 2))
+        stream.write("${invoice.storeName}\n".toByteArray(charset))
+        stream.write(WoosimCmd.setTextStyle(false, false, false, 1, 1))
 
-        // Reset text size to normal: GS ! 0x00
-        stream.write(byteArrayOf(0x1D, 0x21, 0x00))
-        // Bold OFF: ESC E 0
-        stream.write(byteArrayOf(0x1B, 0x45, 0x00))
-
-        // Store tagline & phone
+        stream.write(WoosimCmd.setTextAlign(WoosimCmd.ALIGN_CENTER))
         if (invoice.showStoreTagline && invoice.storeTagline.isNotBlank()) {
-            stream.write("${invoice.storeTagline}\n".toByteArray(Charsets.ISO_8859_1))
+            stream.write("${invoice.storeTagline}\n".toByteArray(charset))
         }
         if (invoice.showStorePhone && invoice.storePhone.isNotBlank()) {
-            stream.write("${invoice.storePhone}\n".toByteArray(Charsets.ISO_8859_1))
+            stream.write("${invoice.storePhone}\n".toByteArray(charset))
         }
 
-        // Reset alignment to Left: ESC a 0
-        stream.write(byteArrayOf(0x1B, 0x61, 0x00))
+        stream.write(WoosimCmd.setTextAlign(WoosimCmd.ALIGN_LEFT))
+        stream.write("${divider(totalChars, '=')}\n".toByteArray(charset))
 
-        // 4. Receipt Body text generated via buildReceiptText
-        // Encode in ISO-8859-1 (single-byte, compatible with ESC/POS code page 437/850 for basic Latin).
-        // Arabic text is NOT printed via this path — it uses the bitmap path in InvoicePrinterScreen.
-        val fullText = buildReceiptText(invoice, width)
-        val textBytes = fullText.toByteArray(Charsets.ISO_8859_1)
-        stream.write(textBytes)
+        val bodyText = buildReceiptBodyText(invoice, width)
+        stream.write(bodyText.toByteArray(charset))
 
-        // 5. Feed 4 lines to clear physical cutter position
-        stream.write(byteArrayOf(0x0A, 0x0A, 0x0A, 0x0A))
-
-        // 6. GS V 0 (Paper Cut)
-        stream.write(byteArrayOf(0x1D, 0x56, 0x00))
+        stream.write(WoosimCmd.printLineFeed(4))
+        stream.write(WoosimCmd.cutPaper(WoosimCmd.CUT_FULL))
 
         return stream.toByteArray()
     }
